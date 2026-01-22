@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Cute GIF Picker</title>
+<style>
+  :root{
+    --bg: linear-gradient(180deg,#fff7fb 0%, #fde6e6 100%);
+    --card-bg:#ffffff;
+    --accent:#ff7aa6;
+    --accent-2:#ffb3c7;
+    --muted:#5f6368;
+    --radius:18px;
+    --card-min-w:260px;
+    --card-max-w:480px;
+    --gap:12px;
+    --shadow: 0 8px 30px rgba(14,14,18,0.06);
+    --glass: rgba(255,255,255,0.7);
+  }
+
+  /* Base reset + readable system font */
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased;}
+  html,body{height:100%;margin:0;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;}
+
+/* Canvas sits behind UI but above page bg so confetti is visible */
+  canvas#confetti{ position:fixed; inset:0; pointer-events:none; z-index:1; }
+
+  .card{
+    position:relative;
+    width:clamp(var(--card-min-w), 46vw, var(--card-max-w));
+    max-width:100%;
+    background: linear-gradient(180deg, rgba(255,255,255,0.95), var(--card-bg));
+    border-radius:var(--radius);
+    padding:22px;
+    text-align:center;
+    z-index:2;
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(6px);
+    border: 1px solid rgba(255,255,255,0.6);
+    display:flex;
+    flex-direction:column;
+    gap: var(--gap);
+    align-items:center;
+  }
+
+  /* GIF container: keep rectangular container, gifs have rounded corners */
+  .gif-box{
+    width: 180px;
+    height: 180px;
+    margin:0 auto;
+    display:grid;
+    place-items:center;
+    position:relative;
+    overflow:hidden;
+    border-radius:14px;
+    background:linear-gradient(180deg, #fff, #fff0);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.04) inset;
+  }
+
+  .gif-box img{
+    grid-area:1/1;
+    width:100%;
+    height:100%;
+    object-fit:cover;    /* fills and crops tall gifs */
+    border-radius:12px;  /* show rounded corners */
+    transition: opacity 300ms ease, transform 300ms ease;
+    -webkit-backface-visibility:hidden;
+    backface-visibility:hidden;
+    will-change: opacity, transform;
+    display:block;
+  }
+
+  .is-hidden{ opacity:0; pointer-events:none; transform:scale(.98); }
+  .is-visible{ opacity:1; pointer-events:auto; transform:scale(1); }
+
+  .question{
+    font-size:calc(13px + 0.6vw);
+    font-weight:800;
+    color:#1b1b1b;
+    margin:6px 0 2px;
+    min-height:46px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    text-wrap:balance;
+    line-height:1.1;
+  }
+
+  .sub{
+    color:var(--muted);
+    font-size:13px;
+    margin-top:2px;
+  }
+
+  .buttons{
+    display:flex;
+    gap:12px;
+    justify-content:center;
+    flex-wrap:wrap;
+    margin-top:2px;
+  }
+
+  button{
+    border:0;
+    padding:10px 16px;
+    border-radius:999px;
+    font-weight:800;
+    cursor:pointer;
+    font-size:14px;
+    transition: transform 180ms cubic-bezier(.2,.9,.2,1), box-shadow 180ms ease;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.06);
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
+  }
+
+  button:active{ transform:translateY(1px) scale(.996); }
+  button:focus{ outline: none; box-shadow: 0 0 0 4px rgba(255,122,166,0.18); }
+
+  .yes{
+    background: linear-gradient(180deg,var(--accent),var(--accent-2));
+    color: #fff;
+  }
+  .no{
+    background: #fff0;
+    color:var(--muted);
+    border: 1px solid rgba(0,0,0,0.06);
+  }
+
+  /* fly-away animation using transform + opacity for better perf */
+  .fly-away {
+    transition: transform 800ms cubic-bezier(.2,.9,.2,1), opacity 600ms ease;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* micro animation for yes: radial pop */
+  @keyframes pop {
+    0% { transform: scale(.98); }
+    50% { transform: scale(1.06); }
+    100% { transform: scale(1); }
+  }
+  .yes.pop { animation: pop 420ms cubic-bezier(.2,.9,.2,1); }
+
+  /* reduced motion: prefer simpler fades */
+  @media (prefers-reduced-motion: reduce) {
+    .fly-away { transition: opacity 360ms ease !important; transform: none !important; }
+    .gif-box img { transition: none !important; }
+    button { transition: none !important; }
+    .yes.pop { animation: none !important; }
+  }
+
+  /* small screens tweaks */
+  @media (max-width:420px){
+    .card{ padding:16px; }
+    .question{ font-size:15px; min-height:44px; }
+    .gif-box{ width: 150px; height:150px; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="confetti" aria-hidden="true"></canvas>
+
+<main class="card" id="card" role="region" aria-labelledby="qLabel">
+  <div class="gif-box" id="gifBox" aria-hidden="false">
+    <!-- primary GIF is preloaded, others lazy -->
+    <img id="gif1" class="is-visible" src="https://media1.tenor.com/m/XYCvnDqBfOcAAAAd/hatsune-miku-kasane-teto.gif" alt="cute chibi idle animation" importance="high">
+    <img id="gif2" class="is-hidden" src="https://media1.tenor.com/m/yAMFHbgapyYAAAAd/anime-thigh-thigh.gif" alt="happy dance animation" loading="lazy">
+    <img id="gif3" class="is-hidden" src="https://media.tenor.com/jczQB19mnk0AAAAi/chibi-anime-boy.gif" alt="shy chibi wave" loading="lazy">
+  </div>
+
+  <h1 id="qLabel" class="question" role="status" aria-live="polite">Will you sit on my face?</h1>
+  <div class="sub" id="statusHint">pls dont click no...</div>
+
+  <div class="buttons" id="controls" role="group" aria-label="Choose an option">
+    <button class="yes" id="yesBtn" type="button" aria-pressed="false">Absolutely! 💖</button>
+    <button class="no" id="noBtn" type="button">No thanks...</button>
+  </div>
+</main>
+
+<script>
+/* -------------------------
+   Lightweight helpers
+   -------------------------*/
+const qLabel = document.getElementById('qLabel');
+const statusHint = document.getElementById('statusHint');
+const yesBtn = document.getElementById('yesBtn');
+let noBtn = document.getElementById('noBtn'); // let for later nulling
+const gif1 = document.getElementById('gif1');
+const gif2 = document.getElementById('gif2');
+const gif3 = document.getElementById('gif3');
+const card = document.getElementById('card');
+
+let firstYes = true;
+
+/* -------------------------
+   Confetti (canvas) - simple, avoids running when reduced-motion
+   -------------------------*/
+const canvas = document.getElementById('confetti');
+const ctx = canvas.getContext('2d');
+let particles = [];
+let raf = null;
+
+function resizeCanvas(){
+  const dpr = Math.max(1, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(window.innerWidth * dpr);
+  canvas.height = Math.floor(window.innerHeight * dpr);
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function launchConfetti({count = 120} = {}){
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  particles = [];
+  for(let i=0;i<count;i++){
+    particles.push({
+      x: Math.random() * canvas.width / (window.devicePixelRatio||1),
+      y: -10 - Math.random()*100,
+      vx: (Math.random() - 0.5) * 6,
+      vy: Math.random() * 3 + 2,
+      size: Math.random() * 7 + 4,
+      hue: Math.floor(Math.random() * 360),
+      life: 120 + Math.random() * 100,
+      rot: Math.random() * Math.PI*2,
+      spin: (Math.random() - 0.5) * 0.2
+    });
+  }
+  if(raf) cancelAnimationFrame(raf);
+  tick();
+}
+
+function tick(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(let i = particles.length - 1; i >= 0; i--){
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.04;
+    p.rot += p.spin;
+    p.life--;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = `hsl(${p.hue} 80% 60%)`;
+    ctx.fillRect(-p.size/2, -p.size/2, p.size, p.size*0.7);
+    ctx.restore();
+    if(p.life <= 0 || p.y > window.innerHeight + 60) particles.splice(i,1);
+  }
+  if(particles.length) raf = requestAnimationFrame(tick);
+  else { ctx.clearRect(0,0,canvas.width,canvas.height); raf = null; }
+}
+
+/* -------------------------
+   Image swap helper with mild safety (preload but don't block)
+   -------------------------*/
+function preload(src){
+  return new Promise((resolve) => {
+    if(!src) return resolve();
+    const img = new Image();
+    img.onload = () => resolve();
+    img.onerror = () => resolve(); // resolve on error to avoid blocking
+    img.src = src;
+  });
+}
+async function swapTo(targetImg){
+  if(!targetImg.classList.contains('is-hidden')) return;
+  // non-blocking preload
+  preload(targetImg.src);
+  [gif1,gif2,gif3].forEach(img => {
+    if(img === targetImg){
+      img.classList.remove('is-hidden'); img.classList.add('is-visible'); img.setAttribute('aria-hidden','false');
+    } else {
+      img.classList.remove('is-visible'); img.classList.add('is-hidden'); img.setAttribute('aria-hidden','true');
+    }
+  });
+}
+
+/* -------------------------
+   Remove/hide noBtn animation
+   -------------------------*/
+function hideNoButton(){
+  if(!noBtn) return;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const btnRect = noBtn.getBoundingClientRect();
+  const viewportWidth = window.innerWidth;
+  const distance = Math.ceil(viewportWidth - btnRect.left + btnRect.width + 40);
+
+  noBtn.style.pointerEvents = 'none';
+  noBtn.setAttribute('aria-hidden','true');
+
+  // Use animation via transform/opacity
+  noBtn.classList.add('fly-away');
+  if(!reduce){
+    requestAnimationFrame(() => {
+      noBtn.style.transform = `translateX(${distance}px) rotate(14deg)`;
+    });
+  } else {
+    requestAnimationFrame(() => { noBtn.style.opacity = '0'; });
+  }
+
+  // remove after transition/animationend to be robust
+  const cleanup = () => {
+    if(!noBtn) return;
+    noBtn.removeEventListener('transitionend', cleanup);
+    noBtn.removeEventListener('animationend', cleanup);
+    if(noBtn.parentElement) noBtn.parentElement.removeChild(noBtn);
+    noBtn = null;
+  };
+  noBtn.addEventListener('transitionend', cleanup);
+  noBtn.addEventListener('animationend', cleanup);
+}
+
+/* -------------------------
+   Button behaviors
+   -------------------------*/
+yesBtn.addEventListener('click', async () => {
+  if(!firstYes) return;
+  firstYes = false;
+
+  // Visual micro-feedback
+  yesBtn.classList.add('pop');
+  yesBtn.setAttribute('aria-pressed','true');
+
+  // gracefully remove/animate the no button
+  hideNoButton();
+
+  qLabel.textContent = 'Aww YAY! 💕';
+  statusHint.textContent = 'LETS GOOO! \n when.';
+  await swapTo(gif2);
+  // confetti celebration
+  launchConfetti({count:140});
+
+  // remove the pop class after animation completes to allow re-trigger on refresh
+  setTimeout(() => yesBtn.classList.remove('pop'), 500);
+});
+
+noBtn?.addEventListener('click', async () => {
+  // playful message + shy GIF
+  qLabel.textContent = 'You probably missclicked! try again...?';
+  statusHint.textContent = 'you dont have a choice...';
+  await swapTo(gif3);
+
+  // make the button fly away
+  hideNoButton();
+});
+
+/* Keyboard: Enter triggers focused button, Space triggers too */
+document.addEventListener('keydown', (e) => {
+  if(e.key === 'Enter' || e.key === ' '){
+    const active = document.activeElement;
+    if(active === yesBtn) { e.preventDefault(); yesBtn.click(); }
+    if(noBtn && active === noBtn) { e.preventDefault(); noBtn.click(); }
+  }
+});
+
+/* Ensure GIF corners are visible and tall GIFs are cropped (object-fit: cover) */
+console.info('Widget loaded — cute mode engaged.');
+
+/* optional: warm preloads for secondary gifs without blocking */
+preload(gif2.src); preload(gif3.src);
+</script>
+</body>
+</html>
